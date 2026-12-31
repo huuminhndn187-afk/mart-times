@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mart Times</title>
+<meta name="description" content="Chụp ảnh có ngày giờ, địa điểm và GPS">
+<meta name="theme-color" content="#0b0e12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mart Times">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/180.png">
+<link rel="icon" href="icons/192.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main id="camera">
+  <header class="bar">
+    <div class="status">
+      <button id="timeChip" class="chip">Đang lấy giờ mạng</button>
+      <button id="gpsChip" class="chip">Đang tìm GPS</button>
+    </div>
+    <button id="torch" class="icon" aria-label="Đèn" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M13 2 5 14h6l-1 8 8-12h-6z"/></svg></button>
+    <button id="flip" class="icon" aria-label="Đổi camera trước, sau"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 4v5h-5M20 13a8 8 0 0 1-14 4l-2-2M4 20v-5h5"/></svg></button>
+  </header>
+
+  <section id="stageWrap">
+    <div id="stage">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+      <div id="flash"></div>
+      <div id="blocked" hidden><p id="blockedText"></p><button id="retry" class="primary">Bật camera</button></div>
+    </div>
+  </section>
+
+  <footer class="controls">
+    <div id="tags" class="scroller" role="group" aria-label="Nhãn việc" hidden></div>
+    <div class="quick">
+      <button id="ratio" class="pill" aria-label="Tỷ lệ ảnh"></button>
+      <button id="projectBtn" class="pill grow"></button>
+      <button id="zoom" class="pill" aria-label="Phóng to"></button>
+    </div>
+    <div class="shoot">
+      <button id="openLib" class="thumb" aria-label="Ảnh đã chụp"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4"/></svg></button>
+      <button id="shutter" aria-label="Chụp ảnh"><span></span></button>
+      <button id="openSet" class="tool"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 14h16M7 17h6"/></svg>Mẫu dấu</button>
+    </div>
+  </footer>
+</main>
+
+<dialog id="settings" class="sheet" aria-labelledby="setTitle">
+  <div class="head"><h2 id="setTitle">Dấu trên ảnh</h2><button class="done" data-close>Xong</button></div>
+  <form id="form" class="body" autocomplete="off">
+    <fieldset class="seg wide" id="fTemplate"><legend>Mẫu</legend>
+      <label><input type="radio" name="template" value="basic"><span>Cơ bản</span></label>
+      <label><input type="radio" name="template" value="site"><span>Công trường</span></label>
+      <label><input type="radio" name="template" value="tag"><span>Nhãn việc</span></label>
+      <label><input type="radio" name="template" value="map"><span>Bản đồ</span></label>
+    </fieldset>
+    <label class="field">Dự án<input name="project" list="projects" maxlength="80" placeholder="VD: Chung cư Hòa Khánh"></label>
+    <datalist id="projects"></datalist>
+    <label class="field">Nội dung, ghi chú<input name="note" maxlength="160" placeholder="VD: Đổ bê tông sàn tầng 5"></label>
+    <label class="field">Người chụp<input name="person" maxlength="60"></label>
+    <label class="field">Công ty<input name="company" maxlength="80"></label>
+    <div class="row"><span>Logo</span><span class="acts"><button type="button" id="logoDel" class="link danger" hidden>Bỏ logo</button><button type="button" id="logoPick" class="link">Chọn ảnh</button></span></div>
+    <input type="file" id="logoFile" accept="image/*" hidden>
+
+    <h3>Thông tin hiện trên ảnh</h3>
+    <label class="row"><span>Địa chỉ</span><input type="checkbox" name="showAddress"></label>
+    <label class="row"><span>Tọa độ GPS</span><input type="checkbox" name="showGps"></label>
+    <label class="row"><span>Giây</span><input type="checkbox" name="seconds"></label>
+    <label class="row"><span>Thời tiết</span><input type="checkbox" name="showWeather"></label>
+    <label class="row"><span>Độ cao</span><input type="checkbox" name="showAlt"></label>
+    <label class="row"><span>Hướng la bàn</span><input type="checkbox" name="showCompass"></label>
+
+    <h3>Kiểu hiển thị</h3>
+    <label class="row"><span>Định dạng ngày</span><select name="dateFmt"><option value="d/m/y">31/12/2026</option><option value="d-m-y">31-12-2026</option><option value="y-m-d">2026-12-31</option><option value="long">31 tháng 12, 2026</option></select></label>
+    <label class="row"><span>Múi giờ</span><select name="tz"><option value="vn">Việt Nam (GMT+7)</option><option value="device">Theo điện thoại</option></select></label>
+    <fieldset class="seg"><legend>Cỡ dấu</legend>
+      <label><input type="radio" name="size" value="s"><span>Nhỏ</span></label><label><input type="radio" name="size" value="m"><span>Vừa</span></label><label><input type="radio" name="size" value="l"><span>Lớn</span></label></fieldset>
+    <fieldset class="seg"><legend>Vị trí</legend>
+      <label><input type="radio" name="position" value="bottom"><span>Phía dưới</span></label><label><input type="radio" name="position" value="top"><span>Phía trên</span></label></fieldset>
+    <fieldset class="seg swatches"><legend>Màu chữ</legend>
+      <label><input type="radio" name="color" value="#ffffff"><span style="--c:#fff">Trắng</span></label><label><input type="radio" name="color" value="#ffe14d"><span style="--c:#ffe14d">Vàng</span></label><label><input type="radio" name="color" value="#ff9f43"><span style="--c:#ff9f43">Cam</span></label><label><input type="radio" name="color" value="#7dffb0"><span style="--c:#7dffb0">Xanh</span></label></fieldset>
+    <fieldset class="seg"><legend>Độ nét ảnh</legend>
+      <label><input type="radio" name="quality" value="std"><span>Tiêu chuẩn</span></label><label><input type="radio" name="quality" value="high"><span>Cao, tệp nặng</span></label></fieldset>
+
+    <p class="fine">Ảnh và cài đặt chỉ nằm trong máy này. Để tra địa chỉ, bản đồ và thời tiết, app gửi tọa độ tới OpenStreetMap và Open-Meteo. Dữ liệu địa chỉ, bản đồ © những người đóng góp OpenStreetMap.</p>
+  </form>
+</dialog>
+
+<dialog id="library" class="full" aria-labelledby="libTitle">
+  <div class="head"><button class="link" data-close>Camera</button><h2 id="libTitle">Ảnh đã chụp</h2><button id="select" class="link">Chọn</button></div>
+  <div class="filters"><select id="filter" aria-label="Lọc theo dự án"></select><button id="check" class="link">Kiểm tra ảnh</button><button id="csv" class="link">Xuất Excel</button></div>
+  <input type="file" id="checkFile" accept="image/jpeg" hidden>
+  <div id="grid" class="body"></div>
+  <div id="selBar" hidden><span id="selCount"></span><button id="selDel" class="link danger">Xóa</button><button id="selShare" class="primary">Gửi, lưu ảnh</button></div>
+</dialog>
+
+<dialog id="viewer" class="full" aria-label="Xem ảnh">
+  <div class="head"><button class="link" data-close>Đóng</button><button id="vDel" class="link danger">Xóa</button></div>
+  <div class="photo"><img id="vImg" alt=""></div>
+  <div class="info"><p id="vText"></p><div class="acts"><a id="vMap" class="link" target="_blank" rel="noopener">Mở bản đồ</a><button id="vShare" class="primary">Gửi, lưu ảnh</button></div></div>
+</dialog>
+
+<dialog id="ask" class="alert"><p id="askText"></p><div class="acts"><button id="askNo" class="link">Hủy</button><button id="askYes" class="primary"></button></div></dialog>
+
+<div id="install" hidden><p><b>Cài lên iPhone:</b> trong Safari bấm nút Chia sẻ, chọn “Thêm vào MH chính”.</p><button id="installNo" class="link">Để sau</button></div>
+<div id="toast" role="status" popover="manual"></div>
+</body>
+</html>

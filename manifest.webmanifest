@@ -1,0 +1,2 @@
+{"name":"Mart Times","short_name":"Mart Times","description":"Chụp ảnh có ngày giờ, địa điểm và GPS","lang":"vi","id":"./","start_url":"./","scope":"./","display":"standalone","background_color":"#0b0e12","theme_color":"#0b0e12",
+"icons":[{"src":"icons/192.png","sizes":"192x192","type":"image/png"},{"src":"icons/512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
