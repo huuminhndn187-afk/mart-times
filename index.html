@@ -29,6 +29,7 @@
   <section id="stageWrap">
     <div id="stage">
       <video id="video" playsinline muted autoplay></video>
+      <canvas id="fx" hidden></canvas>
       <canvas id="overlay"></canvas>
       <div id="gridLines" hidden></div>
       <button id="stamp" aria-label="Sửa dấu trên ảnh"></button>
@@ -37,6 +38,7 @@
         <div id="lenses" role="group" aria-label="Phóng to">
           <button value="2" aria-label="Phóng to 2 lần">2</button><button value="1" aria-label="Bình thường">1</button><button value="0.5" aria-label="Góc rộng 0,5" hidden>0.5</button>
         </div>
+        <button id="beautyBtn" aria-label="Làm đẹp" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M10 4l1.800 5.200L17 11l-5.200 1.800L10 18l-1.800-5.200L3 11l5.200-1.800zM18.500 3v4M16.500 5h4M18.500 16v4M16.500 18h4"/></svg></button>
         <button id="gridBtn" aria-label="Đường lưới" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16M12 4v16"/></svg></button>
         <button id="noteBtn" aria-label="Ghi chú"><svg viewBox="0 0 24 24"><path d="M12 5H5v14h14v-7M9 15l1-4 8-8 3 3-8 8z"/></svg></button>
         <button id="placeBtn" aria-label="Vị trí"><svg viewBox="0 0 24 24"><path d="M12 21c4-5 7-8 7-12a7 7 0 0 0-14 0c0 4 3 7 7 12zM12 11.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z"/></svg></button>
@@ -77,10 +79,14 @@
     <div class="row"><span>Logo</span><span class="acts"><button type="button" id="logoDel" class="link danger" hidden>Bỏ logo</button><button type="button" id="logoPick" class="link">Chọn ảnh</button></span></div>
     <input type="file" id="logoFile" accept="image/*" hidden>
 
+    <div class="row"><span>Ảnh chân dung cho thẻ tên</span><span class="acts"><button type="button" id="portraitDel" class="link danger" hidden>Bỏ</button><button type="button" id="portraitPick" class="link">Chọn ảnh</button></span></div>
+    <input type="file" id="portraitFile" accept="image/*" hidden>
+    <fieldset class="seg"><legend>Góc phải ảnh</legend>
+      <label><input type="radio" name="corner" value="map"><span>Bản đồ</span></label><label><input type="radio" name="corner" value="card"><span>Thẻ tên</span></label><label><input type="radio" name="corner" value="none"><span>Để trống</span></label></fieldset>
+
     <h3>Thông tin hiện trên ảnh</h3>
     <label class="row"><span>Địa chỉ</span><input type="checkbox" name="showAddress"></label>
     <label class="row"><span>Tọa độ GPS</span><input type="checkbox" name="showGps"></label>
-    <label class="row"><span>Bản đồ nhỏ góc phải</span><input type="checkbox" name="showMap"></label>
     <label class="row"><span>Giây</span><input type="checkbox" name="seconds"></label>
     <label class="row"><span>Thời tiết</span><input type="checkbox" name="showWeather"></label>
     <label class="row"><span>Độ cao</span><input type="checkbox" name="showAlt"></label>
@@ -98,8 +104,16 @@
     <fieldset class="seg"><legend>Độ nét ảnh</legend>
       <label><input type="radio" name="quality" value="hd"><span>HD</span></label><label><input type="radio" name="quality" value="fhd"><span>Full HD</span></label></fieldset>
 
+    <label class="row"><span>Lưu ảnh selfie theo chiều gương</span><input type="checkbox" name="mirror"></label>
+
     <p class="fine">Ảnh và cài đặt chỉ nằm trong máy này. Để tra địa chỉ, bản đồ và thời tiết, app gửi tọa độ tới OpenStreetMap và Open-Meteo. Dữ liệu địa chỉ, bản đồ © những người đóng góp OpenStreetMap.</p>
   </form>
+</dialog>
+
+<dialog id="beauty" class="sheet" aria-labelledby="beautyTitle">
+  <div class="head"><h2 id="beautyTitle">Làm đẹp</h2><button id="compare" class="link">Giữ để xem gốc</button><button class="done" data-close>Xong</button></div>
+  <div id="looks" class="scroller" role="group" aria-label="Bộ lọc"></div>
+  <div id="sliders" class="body"></div>
 </dialog>
 
 <dialog id="library" class="full" aria-labelledby="libTitle">

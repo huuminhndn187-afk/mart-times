@@ -52,6 +52,7 @@ function plain(d, s) {
   const r = rows(d, s), out = [];
   const short = r.filter(([k]) => ['Thời tiết', 'Độ cao', 'Hướng'].includes(k));
   for (const [k, v] of r) {
+    if (k === 'Người chụp' && s.corner === 'card' && d.portrait) continue; // đã có trên thẻ
     if (short.some((x) => x[0] === k)) continue;
     out.push(k === 'Địa điểm' || k === 'Nội dung' || k === 'GPS' ? v : `${k}: ${v}`);
   }
@@ -63,7 +64,7 @@ function plain(d, s) {
 export function drawWatermark(ctx, W, H, d, s) {
   const base = Math.min(W, H) / 100, u = base * ({ s: 0.82, m: 1, l: 1.22 }[s.size] || 1), m = base * 3;
   const open = s.template === 'basic' || s.template === 'tag', top = s.position === 'top';
-  const side = open && s.showMap && d.map ? u * 26 : 0;
+  const card = open && s.corner === 'card' && d.portrait, side = card || (open && s.corner === 'map' && d.map) ? u * 26 : 0;
   let logo = null;
   if (d.logo) {
     const k = Math.min((u * 26) / d.logo.width, (u * (side || !open ? 13 : 24)) / d.logo.height);
@@ -77,10 +78,29 @@ export function drawWatermark(ctx, W, H, d, s) {
   const y = top ? m : H - m - block.h;
   block.draw(m, y);
   shadow(ctx, u, false);
-  if (side) drawMap(ctx, W - m - side, top ? m : H - m - side, side, d);
+  if (card) drawCard(ctx, W - side, top ? 0 : H - side * 1.15, side, side * 1.15, u, d, s);
+  else if (side) drawMap(ctx, W - m - side, top ? m : H - m - side, side, d);
   if (logo) ctx.drawImage(d.logo, W - m - logo.w, top === (open && !side) ? m : H - m - logo.h, logo.w, logo.h);
   ctx.restore();
   return { x: m, y, w: Math.min(maxW, block.w || maxW), h: block.h };
+}
+
+// Thẻ người chụp: ảnh chân dung sát góc, dải tên màu xanh bên dưới
+function drawCard(ctx, x, y, w, h, u, d, s) {
+  const im = d.portrait, k = Math.max(w / im.width, h / im.height), sw = w / k, sh = h / k;
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, [1.6 * u, 0, 0, 0]); ctx.clip();
+  ctx.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, x, y, w, h);
+  if (s.person) {
+    const b = 4.6 * u, g = ctx.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, 'rgba(23,60,140,.55)'); g.addColorStop(0.35, '#1b4fae'); g.addColorStop(1, '#2f6fd6');
+    ctx.fillStyle = g; ctx.fillRect(x, y + h - b, w, b);
+    ctx.font = font(3.3 * u, 600);
+    const tw = ctx.measureText(s.person).width, sx = Math.min(NARROW, (w - 2 * u) / tw);
+    ctx.translate(x + (w - tw * sx) / 2, y + h - b + 0.5 * u); ctx.scale(sx, 1);
+    ctx.fillStyle = '#fff'; ctx.fillText(s.person, 0, 0);
+  }
+  ctx.restore();
 }
 
 // Bản đồ vuông viền trắng, ghim xanh, vệt màu chỉ hướng máy

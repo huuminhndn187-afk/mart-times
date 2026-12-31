@@ -1,5 +1,6 @@
 import { drawWatermark, TAGS } from './watermark.js';
 import { insertExif } from './exif.js';
+import { Beauty, LOOKS, SLIDERS, isPlain } from './beauty.js';
 import * as store from './store.js';
 import * as sensors from './sensors.js';
 const { live } = sensors;
@@ -8,14 +9,17 @@ const $ = (id) => document.getElementById(id);
 /* ---------- Cài đặt ---------- */
 const DEFAULTS = {
   template: 'basic', tag: 'in', project: '', note: '', person: '', company: '', logo: '',
-  showAddress: true, showGps: false, showMap: true, seconds: false, showWeather: false, showAlt: false, showCompass: false,
+  showAddress: true, showGps: false, corner: 'map', portrait: '', mirror: true, seconds: false, showWeather: false, showAlt: false, showCompass: false,
   dateFmt: 'long', tz: 'vn', size: 'm', position: 'bottom', color: '#ffffff', quality: 'fhd', ratio: '3:4', facing: 'environment', projects: [], grid: false, v: 2,
+  looks: { environment: { id: 'clear', ...LOOKS.clear[1] }, user: { id: 'white', ...LOOKS.white[1] } },
 };
 let s = { ...DEFAULTS };
 try { 
   const old = JSON.parse(localStorage.getItem('settings')) || {};
   // Bản 1: giữ nội dung đã nhập, đổi kiểu dấu sang mẫu mới
   if (!old.v) for (const k of ['showGps', 'dateFmt', 'quality', 'template']) delete old[k];
+  if (old.showMap === false) old.corner = 'none';
+  delete old.showMap;
   s = { ...s, ...old, v: 2 }; } catch { /* cài đặt hỏng: dùng mặc định */ }
 function save() {
   try { localStorage.setItem('settings', JSON.stringify(s)); } catch { toast('Máy hết chỗ, chưa lưu được cài đặt'); }
@@ -58,11 +62,11 @@ function dateText(p, fmt) {
 }
 
 /* ---------- Dữ liệu in lên ảnh ---------- */
-let logo = null;
-function loadLogo() {
-  $('logoDel').hidden = !s.logo;
-  if (!s.logo) { logo = null; return paint(); }
-  const im = new Image(); im.onload = () => { logo = im; paint(); }; im.src = s.logo;
+const art = { logo: null, portrait: null };
+function loadArt(k) {
+  $(`${k}Del`).hidden = !s[k];
+  if (!s[k]) { art[k] = null; return paint(); }
+  const im = new Image(); im.onload = () => { art[k] = im; paint(); }; im.src = s[k];
 }
 function snapshot() {
   const t = sensors.now(), p = parts(t.ms, s.tz), pos = live.pos;
@@ -73,7 +77,7 @@ function snapshot() {
     if (age > 90) { const q = parts(t.ms - age * 1000, s.tz); gps += `, vị trí lúc ${q.hour}:${q.minute}`; }
   }
   return {
-    ms: t.ms, trusted: t.trusted, p, pos, gps, logo, map: live.map,
+    ms: t.ms, trusted: t.trusted, p, pos, gps, ...art, map: live.map,
     time: `${p.hour}:${p.minute}${s.seconds ? ':' + p.second : ''}`,
     date: dateText(p, s.dateFmt),
     weekday: new Intl.DateTimeFormat('vi-VN', { timeZone: zone(s.tz), weekday: 'long' }).format(t.ms) + (p.offset === '+07:00' ? '' : ` GMT${p.offset}`),
@@ -99,6 +103,29 @@ function layout() {
   overlay.width = Math.round(W * k); overlay.height = Math.round((W / r) * k);
   video.style.transform = `scale(${s.facing === 'user' ? -zoom : zoom}, ${zoom})`;
   paint();
+}
+// Phần khung hình được giữ lại theo tỷ lệ và mức phóng
+function crop() {
+  const vw = video.videoWidth, vh = video.videoHeight, r = ratioValue(), w = Math.min(vw, vh * r) / zoom, h = w / r;
+  return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
+}
+/* Làm đẹp: vẽ từng khung hình camera qua WebGL đè lên video */
+const fx = $('fx'), preview = new Beauty(fx);
+let shotFx = null, comparing = false;
+const lookNow = () => s.looks[s.facing];
+const beautyOn = () => !comparing && !isPlain(lookNow());
+function drawFx() {
+  const on = !!stream && preview.ok && video.videoWidth > 0 && video.readyState > 1 && beautyOn();
+  if (on) {
+    const k = Math.min(devicePixelRatio || 1, 2), st = $('stage');
+    preview.render(video, video.videoWidth, video.videoHeight, crop(), Math.round(st.clientWidth * k), Math.round(st.clientHeight * k), lookNow());
+    fx.style.transform = s.facing === 'user' ? 'scaleX(-1)' : '';
+  }
+  fx.hidden = !on;
+}
+function fxLoop() {
+  if (!document.hidden) drawFx();
+  if (video.requestVideoFrameCallback && stream && video.readyState > 1) video.requestVideoFrameCallback(fxLoop); else setTimeout(fxLoop, 100);
 }
 function paint() {
   if (!overlay.width) return;
@@ -204,12 +231,21 @@ $('shutter').onclick = async () => {
   try {
     const code = newCode(), d = snapshot(), set = { ...s }; // chốt số liệu cùng lúc với khung hình
     const vw = video.videoWidth, vh = video.videoHeight, r = ratioValue();
-    let cw = Math.min(vw, vh * r), ch = cw / r; cw /= zoom; ch /= zoom;
+    const c = crop(), look = { ...lookNow() };
     const [ow, oh] = outSize(r);
     const cv = document.createElement('canvas'); cv.width = ow; cv.height = oh;
     const g = cv.getContext('2d');
     g.imageSmoothingQuality = 'high';
-    g.drawImage(video, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, cv.width, cv.height);
+    const flip = s.facing === 'user' && s.mirror; // chỉ lật hình, chữ đóng dấu vẽ sau nên không ngược
+    if (flip) g.setTransform(-1, 0, 0, 1, ow, 0);
+    let styled = false;
+    if (!isPlain(look)) {
+      shotFx ||= new Beauty(document.createElement('canvas'));
+      styled = shotFx.render(video, vw, vh, c, ow, oh, look);
+      if (styled) g.drawImage(shotFx.canvas, 0, 0);
+    }
+    if (!styled) g.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, ow, oh);
+    g.setTransform(1, 0, 0, 1, 0, 0);
     $('flash').classList.remove('on'); void $('flash').offsetWidth; $('flash').classList.add('on');
     drawWatermark(g, cv.width, cv.height, d, set);
     const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.92));
@@ -221,7 +257,7 @@ $('shutter').onclick = async () => {
     const tc = document.createElement('canvas'), k = 240 / Math.min(cv.width, cv.height);
     tc.width = cv.width * k; tc.height = cv.height * k; tc.getContext('2d').drawImage(cv, 0, 0, tc.width, tc.height);
     const meta = {
-      id: crypto.randomUUID(), code, size: `${ow}×${oh}`, ts: d.ms, tz: set.tz, trusted: d.trusted, hash: await sha(buf), thumb: tc.toDataURL('image/jpeg', 0.7),
+      id: crypto.randomUUID(), code, size: `${ow}×${oh}`, look: styled ? LOOKS[look.id]?.[0] || 'Tự chỉnh' : '', ts: d.ms, tz: set.tz, trusted: d.trusted, hash: await sha(buf), thumb: tc.toDataURL('image/jpeg', 0.7),
       name: `${p.year}${p.month}${p.day}_${p.hour}${p.minute}${p.second}_${code}.jpg`,
       lat: d.pos?.lat ?? null, lon: d.pos?.lon ?? null, acc: d.pos?.acc ?? null, address: d.address,
       project: set.project, note: set.note, person: set.person, tag: set.template === 'tag' ? TAGS[set.tag][0] : '',
@@ -239,6 +275,7 @@ function labels() {
   $('ratio').textContent = s.ratio; $('quality').textContent = s.quality === 'hd' ? 'HD' : 'Full HD';
   for (const b of $('lenses').children) { b.setAttribute('aria-pressed', +b.value === lens); b.textContent = b.value + (+b.value === lens ? 'x' : ''); if (b.value === '0.5') b.hidden = !(wideId || wideZoom); }
   for (const b of $('modes').children) b.setAttribute('aria-pressed', b.value === s.template);
+  $('beautyBtn').setAttribute('aria-pressed', !isPlain(lookNow()));
   $('gridBtn').setAttribute('aria-pressed', s.grid); $('gridLines').hidden = !s.grid;
   $('projectBtn').textContent = s.project ? `${s.project}  →` : 'Thêm tên dự án  →';
   $('tags').hidden = s.template !== 'tag';
@@ -253,6 +290,32 @@ $('ratio').onclick = () => { s.ratio = RATIOS[(RATIOS.indexOf(s.ratio) + 1) % 3]
 $('quality').onclick = () => { s.quality = s.quality === 'hd' ? 'fhd' : 'hd'; save(); labels(); const [a, b] = outSize(ratioValue()); toast(`Ảnh ${$('quality').textContent}: ${a}×${b} điểm ảnh`); };
 $('gridBtn').onclick = () => { s.grid = !s.grid; save(); labels(); };
 for (const b of $('modes').children) b.onclick = () => { s.template = b.value; save(); wanted(); labels(); layout(); };
+/* Bảng làm đẹp: camera trước và sau nhớ riêng */
+const bars = {};
+for (const [k, name, min] of SLIDERS) {
+  const row = document.createElement('label'), input = Object.assign(document.createElement('input'), { type: 'range', min, max: min < 0 ? 50 : 100 }), out = document.createElement('output');
+  row.className = 'slide'; row.append(name, input, out); $('sliders').append(row); bars[k] = { input, out };
+  input.oninput = () => { s.looks[s.facing] = { ...lookNow(), id: 'custom', [k]: +input.value }; save(); showLook(); };
+}
+for (const [id, [name, v]] of Object.entries(LOOKS)) {
+  const b = Object.assign(document.createElement('button'), { value: id, textContent: name });
+  b.onclick = () => { s.looks[s.facing] = { id, ...v }; save(); showLook(); };
+  $('looks').append(b);
+}
+function showLook() {
+  const v = lookNow();
+  for (const [k] of SLIDERS) { bars[k].input.value = v[k]; bars[k].out.textContent = v[k]; }
+  for (const b of $('looks').children) b.setAttribute('aria-pressed', b.value === v.id);
+  labels(); drawFx();
+}
+$('beautyBtn').onclick = () => {
+  if (!preview.ok) return toast('Máy này chưa hỗ trợ làm đẹp ảnh');
+  showLook(); $('beauty').showModal();
+};
+$('beauty').onclick = (e) => { if (e.target === $('beauty')) $('beauty').close(); };
+$('compare').onpointerdown = () => { comparing = true; drawFx(); };
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('compare').addEventListener(ev, () => { comparing = false; drawFx(); });
+$('compare').oncontextmenu = (e) => e.preventDefault();
 const form = $('form');
 function openSettings(focus) {
   for (const el of form.elements) {
@@ -270,6 +333,7 @@ form.onsubmit = (e) => { e.preventDefault(); $('settings').close(); };
 form.oninput = async (e) => {
   const el = e.target; if (!el.name) return;
   s[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.name === 'corner' && el.value === 'card' && !s.portrait) toast('Chọn ảnh chân dung để hiện thẻ tên');
   if (el.name === 'showCompass' && el.checked && !(await sensors.startCompass())) { el.checked = s.showCompass = false; toast('Máy chưa cho phép dùng la bàn'); }
   save(); wanted(); labels(); layout();
 };
@@ -278,19 +342,28 @@ $('settings').onclose = () => {
   if (s.project) s.projects = [s.project, ...s.projects.filter((p) => p !== s.project)].slice(0, 30);
   save(); labels(); paint();
 };
-const wanted = () => sensors.setWanted({ address: s.showAddress, weather: s.showWeather, map: s.template === 'map' || (s.showMap && s.template !== 'site') });
-$('logoPick').onclick = () => $('logoFile').click();
-$('logoDel').onclick = () => { s.logo = ''; save(); loadLogo(); };
-$('logoFile').onchange = (e) => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  const url = URL.createObjectURL(f), im = new Image();
-  im.onload = () => {
-    const k = Math.min(1, 500 / Math.max(im.width, im.height)), c = document.createElement('canvas');
-    c.width = im.width * k; c.height = im.height * k; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-    s.logo = c.toDataURL('image/png'); save(); loadLogo(); URL.revokeObjectURL(url);
+const wanted = () => sensors.setWanted({ address: s.showAddress, weather: s.showWeather, map: s.template === 'map' || (s.corner === 'map' && s.template !== 'site') });
+for (const k of ['logo', 'portrait']) {
+  $(`${k}Pick`).onclick = () => $(`${k}File`).click();
+  $(`${k}Del`).onclick = () => { s[k] = ''; if (k === 'portrait' && s.corner === 'card') setCorner('map'); save(); loadArt(k); };
+  $(`${k}File`).onchange = (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    const url = URL.createObjectURL(f), im = new Image();
+    im.onload = () => {
+      const r = Math.min(1, 480 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = im.width * r; c.height = im.height * r;
+      const g = c.getContext('2d'); g.drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      // Ảnh nền trong suốt giữ PNG, còn lại dùng JPEG cho nhẹ
+      const px = g.getImageData(0, 0, c.width, c.height).data; let clear = false;
+      for (let i = 3; i < px.length; i += 4) if (px[i] < 250) { clear = true; break; }
+      s[k] = clear ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.9);
+      if (k === 'portrait') setCorner('card');
+      save(); loadArt(k);
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); toast('Không đọc được tệp ảnh này'); }; im.src = url;
   };
-  im.onerror = () => toast('Không đọc được tệp logo này'); im.src = url;
-};
+}
+function setCorner(v) { s.corner = v; for (const r of form.elements.corner) r.checked = r.value === v; wanted(); }
 
 /* ---------- Thư viện ---------- */
 let photos = [], picking = false;
@@ -369,7 +442,7 @@ $('selDel').onclick = async () => { if (await remove([...picked.keys()])) setPic
 
 const describe = (m) => {
   const p = parts(m.ts, m.tz);
-  return [`${p.hour}:${p.minute}:${p.second} ngày ${dateText(p, 'd/m/y')} (${m.trusted ? 'giờ mạng' : 'giờ máy, chưa đối chiếu'})`, m.address, [m.tag, m.project, m.note].filter(Boolean).join(' · '), [`Mã ${m.code}`, m.size].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+  return [`${p.hour}:${p.minute}:${p.second} ngày ${dateText(p, 'd/m/y')} (${m.trusted ? 'giờ mạng' : 'giờ máy, chưa đối chiếu'})`, m.address, [m.tag, m.project, m.note].filter(Boolean).join(' · '), [`Mã ${m.code}`, m.size, m.look && `Bộ lọc ${m.look}`].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
 };
 let current = null;
 function openViewer(m, buf) {
@@ -399,7 +472,8 @@ $('checkFile').onchange = async (e) => {
 };
 
 /* ---------- Khởi động ---------- */
-labels(); loadLogo(); wanted(); layout(); chips();
+labels(); loadArt('logo'); loadArt('portrait'); wanted(); layout(); chips();
+fxLoop();
 startCamera(); sensors.syncTime(); sensors.startGps();
 if (s.showCompass) addEventListener('click', () => sensors.startCompass(), { once: true });
 store.listPhotos().then((l) => { setThumb(l[0]); return loadFresh(); }).catch(() => toast('Không mở được bộ nhớ ảnh. Hãy tắt chế độ duyệt web riêng tư'));
