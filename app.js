@@ -149,10 +149,11 @@ function fxLoop() {
   if (rec) recFrame();
   if (video.requestVideoFrameCallback && stream && video.readyState > 1) video.requestVideoFrameCallback(fxLoop); else setTimeout(fxLoop, 100);
 }
-// Khi tràn màn hình, dấu xem trước nằm ở phần không bị nút che; trên ảnh lưu ra nó sát mép như thường
+// Dấu ở cạnh dưới: xem trước đúng chỗ như ảnh lưu ra, cụm nút tự nhường chỗ (--dock). Dấu ở cạnh trên: né thanh nút
+let drag = null, dragged = false; // đang kéo hình đại diện
 function clearArea() {
   const st = $('stage').getBoundingClientRect();
-  if (!s.full) return { x: 0, y: 0, w: st.width, h: st.height };
+  if (!s.full || s.position !== 'top') return { x: 0, y: 0, w: st.width, h: st.height };
   const top = document.querySelector('.bar').getBoundingClientRect(), bot = document.querySelector('.controls').getBoundingClientRect();
   if (bot.width < st.width * 0.7) return { x: top.right - st.left, y: 0, w: bot.left - top.right, h: st.height };
   return { x: 0, y: top.bottom - st.top, w: st.width, h: bot.top - top.bottom };
@@ -166,6 +167,12 @@ function paint() {
   g.restore();
   b.x += a.x / k; b.y += a.y / k;
   $('cornerBtn').hidden = !c;
+  let dock = 0;
+  if (s.full && s.position !== 'top') {
+    const H = overlay.height, low = c && c.y + c.h > H - 30 / k ? c.y : H;
+    dock = Math.min(Math.ceil((H - Math.min(b.y, low)) * k) + 8, Math.round(H * k * 0.4));
+  }
+  if (dock !== paint.dock && !drag) document.querySelector('.controls').style.setProperty('--dock', `${paint.dock = dock}px`);
   if (c) {
     $('cornerBtn').classList.toggle('empty', !!c.empty); $('cornerBtn').classList.toggle('card', !!c.card);
     Object.assign($('cornerBtn').style, { left: `${c.x * k + a.x}px`, top: `${c.y * k + a.y}px`, width: `${c.w * k}px`, height: `${c.h * k}px` });
@@ -443,7 +450,6 @@ $('cardCut').onchange = (e) => {
 $('cardSize').oninput = (e) => { s.cardSize = +e.target.value; $('cardSizeOut').textContent = `${s.cardSize}%`; save(); paint(); };
 $('cardHome').onclick = () => { s.cardX = s.cardY = 0; save(); paint(); };
 // Kéo hình đại diện trên khung ngắm; chạm nhẹ thì mở bảng chọn
-let drag = null, dragged = false;
 $('cornerBtn').onpointerdown = (e) => {
   dragged = false; if (!$('cornerBtn').classList.contains('card')) return;
   const a = clearArea(), r = $('cornerBtn').getBoundingClientRect(), st = $('stage').getBoundingClientRect(), side = Math.min(a.w, a.h);
@@ -456,13 +462,13 @@ $('cornerBtn').onpointermove = (e) => {
   if (!drag) return;
   const dx = e.clientX - drag.px, dy = e.clientY - drag.py;
   if (!dragged && Math.hypot(dx, dy) < 8) return;
-  dragged = true; $('cornerBtn').classList.add('moving');
+  dragged = true; $('cornerBtn').classList.add('moving'); document.body.classList.add('dragging');
   const lim = (v, a, b) => Math.max(a, Math.min(b, v)), top = s.position === 'top';
   s.cardX = lim(drag.x - dx / drag.side, 0, drag.maxX); s.cardY = lim(drag.y - dy / drag.side, top ? -drag.span : 0, top ? 0 : drag.span);
   if (s.cardX < 0.03) s.cardX = 0; if (Math.abs(s.cardY) < 0.03) s.cardY = 0; // hút về mép
   paint();
 };
-$('cornerBtn').onpointerup = $('cornerBtn').onpointercancel = () => { if (drag && dragged) save(); drag = null; $('cornerBtn').classList.remove('moving'); };
+$('cornerBtn').onpointerup = $('cornerBtn').onpointercancel = () => { if (drag && dragged) save(); drag = null; $('cornerBtn').classList.remove('moving'); document.body.classList.remove('dragging'); paint(); };
 $('cornerBtn').onclick = () => { if (dragged) { dragged = false; return; } $('cardName').value = s.person; showCorner(); $('cornerSheet').showModal(); };
 $('cornerSheet').onclick = (e) => { if (e.target === $('cornerSheet')) $('cornerSheet').close(); };
 $('cardChange').onclick = () => $('portraitFile').click();

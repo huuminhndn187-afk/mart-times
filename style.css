@@ -127,13 +127,16 @@ input[type=checkbox]:checked{background:var(--acc)}input[type=checkbox]:checked:
 /* Tràn màn hình: hình phủ kín, nút nổi lên trên */
 .full #stageWrap{position:absolute;inset:0}
 .full :is(.bar,.controls){position:relative;z-index:1;color:#fff}
-.full .controls{margin-top:auto;background:linear-gradient(transparent,rgba(0,0,0,.5) 40%)}
+.full .controls{margin-top:auto;gap:4px;padding-bottom:max(2px,calc(var(--dock,0px) - var(--b)));pointer-events:none}
+.full .controls :is(button,.scroller){pointer-events:auto}
+.full #shutter{width:70px;height:70px}.full .tool{filter:drop-shadow(0 0 2px rgba(0,0,0,.6))}
+.dragging .controls{opacity:.2}
 .full .bar{background:linear-gradient(rgba(0,0,0,.45),transparent)}
 .full .outline{border-color:#fff}.full .solid{background:#fff;color:#000}
 .full .pill:not(.save){background:rgba(20,24,30,.5);color:#fff}
 .full [aria-pressed=true].pill{background:#fff;color:#000}
 .full #tags button{background:rgba(20,24,30,.5)}.full #tags [aria-pressed=true]{background:#fff;color:#000}
-.full :is(.tool,#modes button){color:#fff;text-shadow:0 0 3px rgba(0,0,0,.6)}
+.full :is(.tool,#modes button){color:#fff;text-shadow:0 0 3px #000,0 0 6px rgba(0,0,0,.7)}
 .full #modes [aria-pressed=true]::after{background:#fff}
 .full .thumb{background-color:rgba(20,24,30,.5);color:#fff}.full .plain{background:none}
 .full #shutter{border-color:#fff;background-clip:content-box;padding:4px}
@@ -141,6 +144,7 @@ input[type=checkbox]:checked{background:var(--acc)}input[type=checkbox]:checked:
 @media (orientation:landscape) and (max-height:520px){
  #camera{flex-direction:row}.bar{flex-direction:column;justify-content:flex-start;width:64px;padding:8px 4px;gap:8px}
  #verify{font-size:0;gap:0;width:44px;padding:0;justify-content:center}#stageWrap{align-items:center}
- .quick{flex-wrap:wrap}.solid{padding:0 6px;font-size:12px;min-width:44px}.controls{width:290px;justify-content:center;gap:6px}#modes button{font-size:12.500px;padding:0 2px}.sheet[open],#beauty[open]{height:88dvh;margin:0 0 0 auto;max-width:380px}.side,.full .side{top:2px}.side button{height:36px}.full .status{top:0;left:68px}.full .side{right:294px}.full .controls{margin:0 0 0 auto;background:rgba(0,0,0,.25)}.full #recTime{top:8px}
+ .quick{flex-wrap:wrap}.solid{padding:0 6px;font-size:12px;min-width:44px}.controls{width:290px;justify-content:center;gap:6px}#modes button{font-size:12.500px;padding:0 2px}.sheet[open],#beauty[open]{height:88dvh;margin:0 0 0 auto;max-width:380px}.side,.full .side{top:2px}.side button{height:36px}.full .status{top:0;left:68px}.full .side{right:294px}.full .controls{margin:0 0 0 auto;justify-content:flex-end}.full .quick{flex-wrap:nowrap}.full #recTime{top:8px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.full #projectBtn{display:none}.full .save{margin-left:auto}
