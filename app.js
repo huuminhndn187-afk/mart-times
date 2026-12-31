@@ -1,6 +1,6 @@
 import { drawWatermark, TAGS } from './watermark.js';
 import { insertExif } from './exif.js';
-import { Beauty, LOOKS, SLIDERS, isPlain } from './beauty.js';
+import { Beauty, LOOKS, SLIDERS, isPlain, findMouth } from './beauty.js';
 import * as store from './store.js';
 import * as sensors from './sensors.js';
 const { live } = sensors;
@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 const DEFAULTS = {
   template: 'basic', tag: 'in', project: '', note: '', person: '', company: '', logo: '',
   showAddress: true, showGps: false, corner: 'map', portrait: '', mirror: true, seconds: false, showWeather: false, showAlt: false, showCompass: false,
-  dateFmt: 'long', tz: 'vn', size: 'm', position: 'bottom', color: '#ffffff', quality: 'fhd', ratio: '3:4', facing: 'environment', projects: [], grid: false, v: 2,
+  dateFmt: 'long', tz: 'vn', size: 'm', position: 'bottom', color: '#ffffff', quality: 'fhd', ratio: '3:4', facing: 'environment', projects: [], grid: false, full: false, v: 2,
   looks: { environment: { id: 'clear', ...LOOKS.clear[1] }, user: { id: 'white', ...LOOKS.white[1] } },
 };
 let s = { ...DEFAULTS };
@@ -90,13 +90,16 @@ function snapshot() {
 /* ---------- Khung ngắm ---------- */
 const video = $('video'), overlay = $('overlay');
 const RATIOS = ['3:4', '9:16', '1:1'];
+let videoMode = false, rec = null;
 let stream = null, lens = 1, zoom = 1, busy = false; // lens: mức người dùng chọn, zoom: phần phải cắt số
 function ratioValue() {
+  if (s.full) { const w = $('stageWrap'); return w.clientWidth / w.clientHeight; }
   const [a, b] = s.ratio.split(':').map(Number);
   const wide = video.videoWidth ? video.videoWidth > video.videoHeight : innerWidth > innerHeight;
   return wide ? b / a : a / b;
 }
 function layout() {
+  document.body.classList.toggle('full', s.full);
   const w = $('stageWrap'), r = ratioValue(), W = Math.min(w.clientWidth, w.clientHeight * r);
   $('stage').style.width = `${W}px`; $('stage').style.height = `${W / r}px`;
   const k = Math.min(devicePixelRatio || 1, 3);
@@ -105,35 +108,72 @@ function layout() {
   paint();
 }
 // Phần khung hình được giữ lại theo tỷ lệ và mức phóng
-function crop() {
-  const vw = video.videoWidth, vh = video.videoHeight, r = ratioValue(), w = Math.min(vw, vh * r) / zoom, h = w / r;
+function crop(r = ratioValue()) {
+  const vw = video.videoWidth, vh = video.videoHeight, w = Math.min(vw, vh * r) / zoom, h = w / r;
   return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
 }
 /* Làm đẹp: vẽ từng khung hình camera qua WebGL đè lên video */
 const fx = $('fx'), preview = new Beauty(fx);
 let shotFx = null, comparing = false;
+// Dò miệng vài lần mỗi giây trên ảnh nhỏ, làm mượt để vùng môi không giật
+const tiny = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }), tg = tiny.getContext('2d', { willReadFrequently: true });
+let mouth = null, mouthAt = 0, mouthSeen = 0;
+function trackMouth(c, v) {
+  const t = performance.now();
+  if (!(v.lips || v.smooth || v.white || v.rosy)) { mouth = null; return; }
+  if (t - mouthAt < 140) return;
+  mouthAt = t;
+  const w = 150, h = Math.round((w * c.h) / c.w); if (tiny.width !== w || tiny.height !== h) { tiny.width = w; tiny.height = h; }
+  tg.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, w, h);
+  const m = findMouth(tg.getImageData(0, 0, w, h).data, w, h);
+  if (m) {
+    const near = mouth && Math.hypot(m.x - mouth.x, m.y - mouth.y) < 0.12;
+    if (near) for (const k in m) m[k] = mouth[k] * 0.4 + m[k] * 0.6;
+    mouth = m; mouthSeen = t;
+  } else if (t - mouthSeen > 500) mouth = null;
+}
 const lookNow = () => s.looks[s.facing];
 const beautyOn = () => !comparing && !isPlain(lookNow());
 function drawFx() {
   const on = !!stream && preview.ok && video.videoWidth > 0 && video.readyState > 1 && beautyOn();
   if (on) {
     const k = Math.min(devicePixelRatio || 1, 2), st = $('stage');
-    preview.render(video, video.videoWidth, video.videoHeight, crop(), Math.round(st.clientWidth * k), Math.round(st.clientHeight * k), lookNow());
+    trackMouth(crop(), lookNow());
+    preview.render(video, video.videoWidth, video.videoHeight, crop(), Math.round(st.clientWidth * k), Math.round(st.clientHeight * k), { ...lookNow(), mouth });
     fx.style.transform = s.facing === 'user' ? 'scaleX(-1)' : '';
   }
   fx.hidden = !on;
 }
 function fxLoop() {
   if (!document.hidden) drawFx();
+  if (rec) recFrame();
   if (video.requestVideoFrameCallback && stream && video.readyState > 1) video.requestVideoFrameCallback(fxLoop); else setTimeout(fxLoop, 100);
+}
+// Khi tràn màn hình, dấu xem trước nằm ở phần không bị nút che; trên ảnh lưu ra nó sát mép như thường
+function clearArea() {
+  const st = $('stage').getBoundingClientRect();
+  if (!s.full) return { x: 0, y: 0, w: st.width, h: st.height };
+  const top = document.querySelector('.bar').getBoundingClientRect(), bot = document.querySelector('.controls').getBoundingClientRect();
+  if (bot.width < st.width * 0.7) return { x: top.right - st.left, y: 0, w: bot.left - top.right, h: st.height };
+  return { x: 0, y: top.bottom - st.top, w: st.width, h: bot.top - top.bottom };
 }
 function paint() {
   if (!overlay.width) return;
   const g = overlay.getContext('2d'); g.clearRect(0, 0, overlay.width, overlay.height);
-  const b = drawWatermark(g, overlay.width, overlay.height, snapshot(), s), k = $('stage').clientWidth / overlay.width, pad = 5;
+  const k = $('stage').clientWidth / overlay.width, pad = 5, a = clearArea();
+  g.save(); g.translate(a.x / k, a.y / k);
+  const b = drawWatermark(g, a.w / k, a.h / k, snapshot(), s), c = b.corner;
+  g.restore();
+  b.x += a.x / k; b.y += a.y / k;
+  $('cornerBtn').hidden = !c;
+  if (c) {
+    $('cornerBtn').classList.toggle('empty', c.empty);
+    Object.assign($('cornerBtn').style, { left: `${c.x * k + a.x}px`, top: `${c.y * k + a.y}px`, width: `${c.w * k}px`, height: `${c.h * k}px` });
+  }
   Object.assign($('stamp').style, { left: `${b.x * k - pad}px`, top: `${b.y * k - pad}px`, width: `${b.w * k + 2 * pad}px`, height: `${b.h * k + 2 * pad}px` });
 }
 new ResizeObserver(layout).observe($('stageWrap'));
+new ResizeObserver(() => s.full && paint()).observe(document.querySelector('.controls'));
 video.addEventListener('resize', layout);
 
 function chips() {
@@ -185,11 +225,16 @@ async function startCamera() {
   stopCamera(); $('blocked').hidden = true;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
-    const got = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...(lens === 0.5 && wideId ? { deviceId: { exact: wideId } } : { facingMode: s.facing }), width: { ideal: 1920 }, height: { ideal: 1440 } } });
+    const ask = { audio: videoMode, video: { ...(lens === 0.5 && wideId ? { deviceId: { exact: wideId } } : { facingMode: s.facing }), width: { ideal: 1920 }, height: { ideal: 1440 } } };
+    const got = await navigator.mediaDevices.getUserMedia(ask).catch((e) => {
+      if (!videoMode || !/NotAllowed|NotFound|NotReadable/.test(e.name)) throw e;
+      toast('Không dùng được micro, video sẽ không có tiếng');
+      return navigator.mediaDevices.getUserMedia({ ...ask, audio: false });
+    });
     if (run !== camRun) return got.getTracks().forEach((t) => t.stop());
     stream = got; video.srcObject = got; await video.play();
     const track = got.getVideoTracks()[0];
-    track.onended = () => { if (stream === got && !document.hidden) blocked('Camera đã bị ngắt.'); };
+    track.onended = () => { if (stream === got && !document.hidden) { if (rec) stopRec(); blocked('Camera đã bị ngắt.'); } };
     $('torch').hidden = !track.getCapabilities?.().torch; $('torch').setAttribute('aria-pressed', 'false');
     await findWide(track); await applyLens(track);
     if (run !== camRun) return;
@@ -210,7 +255,7 @@ $('torch').onclick = async () => {
   try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); $('torch').setAttribute('aria-pressed', on); } catch { toast('Không bật được đèn'); }
 };
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { camRun++; stopCamera(); } else { startCamera(); sensors.syncTime(); sensors.startGps(); }
+  if (document.hidden) { camRun++; if (rec) stopRec(); stopCamera(); } else { startCamera(); sensors.syncTime(); sensors.startGps(); }
 });
 
 /* ---------- Chụp ---------- */
@@ -221,10 +266,12 @@ const newCode = () => { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = crypto.
 // Cạnh dài: HD 1280, Full HD 1920 điểm ảnh (ảnh vuông lấy cạnh ngắn của khổ 3:4)
 function outSize(r) {
   const L = s.quality === 'hd' ? 1280 : 1920;
-  if (s.ratio === '1:1') return [L * 0.75, L * 0.75];
-  return r > 1 ? [L, Math.round(L / r)] : [Math.round(L * r), L];
+  const even = (n) => Math.round(n / 2) * 2; // bộ nén video cần số chẵn
+  if (s.ratio === '1:1' && !s.full) return [L * 0.75, L * 0.75];
+  return r > 1 ? [L, even(L / r)] : [even(L * r), L];
 }
 $('shutter').onclick = async () => {
+  if (videoMode) return rec ? stopRec() : startRec();
   if (busy || !video.videoWidth) return;
   busy = true; $('shutter').disabled = true;
   if (s.showCompass) sensors.startCompass();
@@ -241,7 +288,7 @@ $('shutter').onclick = async () => {
     let styled = false;
     if (!isPlain(look)) {
       shotFx ||= new Beauty(document.createElement('canvas'));
-      styled = shotFx.render(video, vw, vh, c, ow, oh, look);
+      styled = shotFx.render(video, vw, vh, c, ow, oh, { ...look, mouth });
       if (styled) g.drawImage(shotFx.canvas, 0, 0);
     }
     if (!styled) g.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, ow, oh);
@@ -268,13 +315,78 @@ $('shutter').onclick = async () => {
     }
   } catch (e) { console.error(e); toast('Chụp chưa được, hãy thử lại'); } finally { busy = false; $('shutter').disabled = !stream; }
 };
+/* ---------- Quay phim: ghép hình camera và dấu lên canvas rồi ghi lại ---------- */
+const MAX_REC = 180;
+const mmss = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
+function startRec() {
+  if (busy || !stream || !video.videoWidth) return;
+  const cv = document.createElement('canvas');
+  if (!window.MediaRecorder || !cv.captureStream) return toast('Máy này chưa hỗ trợ quay phim trong app. Cần iOS 14.5 trở lên');
+  const r = ratioValue(), [w, h] = outSize(r);
+  cv.width = w; cv.height = h;
+  const wm = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const job = { cv, wm, r, w, h, g: cv.getContext('2d', { alpha: false }), wg: wm.getContext('2d'), tick: -1, set: { ...s }, look: { ...lookNow() }, flip: s.facing === 'user' && s.mirror, info: snapshot(), at: performance.now(), chunks: [], len: 0 };
+  try {
+    rec = job; recFrame();
+    const out = cv.captureStream(30); stream.getAudioTracks().forEach((t) => out.addTrack(t));
+    const mime = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
+    const mr = job.mr = new MediaRecorder(out, { mimeType: mime, videoBitsPerSecond: s.quality === 'hd' ? 5e6 : 9e6, audioBitsPerSecond: 128000 });
+    mr.ondataavailable = (e) => e.data.size && job.chunks.push(e.data);
+    mr.onstop = () => finishRec(job);
+    mr.onerror = () => stopRec();
+    mr.start();
+  } catch (e) { console.error(e); rec = null; return toast('Không bắt đầu quay được'); }
+  document.body.classList.add('recording'); $('recTime').hidden = false; $('shutter').setAttribute('aria-label', 'Dừng quay');
+}
+function recFrame() {
+  const j = rec, { g, w, h } = j;
+  j.len = (performance.now() - j.at) / 1000;
+  $('recTime').textContent = mmss(j.len);
+  if (stream && video.readyState > 1) {
+    const vw = video.videoWidth, vh = video.videoHeight, c = crop(j.r);
+    if (j.flip) g.setTransform(-1, 0, 0, 1, w, 0);
+    let styled = false;
+    if (!isPlain(j.look)) { shotFx ||= new Beauty(document.createElement('canvas')); styled = shotFx.render(video, vw, vh, c, w, h, { ...j.look, mouth }); if (styled) g.drawImage(shotFx.canvas, 0, 0); }
+    if (!styled) g.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, w, h);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const sec = Math.floor(sensors.now().ms / 1000);
+    if (sec !== j.tick) { j.tick = sec; j.wg.clearRect(0, 0, w, h); drawWatermark(j.wg, w, h, snapshot(), j.set); }
+    g.drawImage(j.wm, 0, 0);
+  }
+  if (j.len >= MAX_REC) { stopRec(); toast('Mỗi video dài tối đa 3 phút'); }
+}
+function stopRec() {
+  const j = rec; if (!j) return;
+  rec = null; busy = true; $('shutter').disabled = true;
+  document.body.classList.remove('recording'); $('recTime').hidden = true; $('shutter').setAttribute('aria-label', 'Bắt đầu quay');
+  toast('Đang lưu video'); if (j.mr.state !== 'inactive') j.mr.stop();
+}
+async function finishRec(j) {
+  if (rec === j) stopRec();
+  try {
+    const type = (j.mr.mimeType || j.chunks[0]?.type || 'video/mp4').split(';')[0], buf = await new Blob(j.chunks, { type }).arrayBuffer();
+    if (!buf.byteLength) throw new Error('empty');
+    const d = j.info, p = d.p, code = newCode(), tc = document.createElement('canvas'), k = 240 / Math.min(j.w, j.h);
+    tc.width = j.w * k; tc.height = j.h * k; tc.getContext('2d').drawImage(j.cv, 0, 0, tc.width, tc.height);
+    const meta = {
+      id: crypto.randomUUID(), code, ts: d.ms, tz: j.set.tz, trusted: d.trusted, hash: await sha(buf), thumb: tc.toDataURL('image/jpeg', 0.7), mime: type, len: j.len,
+      name: `${p.year}${p.month}${p.day}_${p.hour}${p.minute}${p.second}_${code}.${type.includes('mp4') ? 'mp4' : 'webm'}`, size: `${j.w}×${j.h}`, look: isPlain(j.look) ? '' : LOOKS[j.look.id]?.[0] || 'Tự chỉnh',
+      lat: d.pos?.lat ?? null, lon: d.pos?.lon ?? null, acc: d.pos?.acc ?? null, address: d.address,
+      project: j.set.project, note: j.set.note, person: j.set.person, tag: j.set.template === 'tag' ? TAGS[j.set.tag][0] : '',
+    };
+    try { await store.addPhoto(meta, buf); setThumb(meta); fresh.set(meta.id, toFile(meta, buf)); freshChanged(); toast(`Đã lưu video ${mmss(j.len)} vào Thư viện`); }
+    catch { openViewer(meta, buf); toast('Bộ nhớ app đã đầy. Hãy lưu video này ra ngoài ngay'); }
+  } catch (e) { console.error(e); toast('Video chưa lưu được, hãy quay lại'); } finally { busy = false; $('shutter').disabled = !stream; }
+}
 function setThumb(m) { const b = $('thumb'); b.classList.toggle('has', !!m); b.style.backgroundImage = m ? `url(${m.thumb})` : ''; }
 
 /* ---------- Nút nhanh và biểu mẫu ---------- */
 function labels() {
   $('ratio').textContent = s.ratio; $('quality').textContent = s.quality === 'hd' ? 'HD' : 'Full HD';
   for (const b of $('lenses').children) { b.setAttribute('aria-pressed', +b.value === lens); b.textContent = b.value + (+b.value === lens ? 'x' : ''); if (b.value === '0.5') b.hidden = !(wideId || wideZoom); }
-  for (const b of $('modes').children) b.setAttribute('aria-pressed', b.value === s.template);
+  for (const b of $('modes').children) b.setAttribute('aria-pressed', videoMode ? b.value === 'video' : b.value === s.template);
+  document.body.classList.toggle('video', videoMode); $('fullBtn').setAttribute('aria-pressed', !!s.full);
+  if (!rec) $('shutter').setAttribute('aria-label', videoMode ? 'Bắt đầu quay' : 'Chụp ảnh');
   $('beautyBtn').setAttribute('aria-pressed', !isPlain(lookNow()));
   $('gridBtn').setAttribute('aria-pressed', s.grid); $('gridLines').hidden = !s.grid;
   $('projectBtn').textContent = s.project ? `${s.project}  →` : 'Thêm tên dự án  →';
@@ -286,10 +398,30 @@ for (const [k, [name]] of Object.entries(TAGS)) {
   b.onclick = () => { s.tag = k; save(); labels(); paint(); };
   $('tags').append(b);
 }
-$('ratio').onclick = () => { s.ratio = RATIOS[(RATIOS.indexOf(s.ratio) + 1) % 3]; save(); labels(); layout(); };
-$('quality').onclick = () => { s.quality = s.quality === 'hd' ? 'fhd' : 'hd'; save(); labels(); const [a, b] = outSize(ratioValue()); toast(`Ảnh ${$('quality').textContent}: ${a}×${b} điểm ảnh`); };
+$('fullBtn').onclick = () => { s.full = !s.full; save(); labels(); layout(); };
+$('ratio').onclick = () => { if (s.full) s.full = false; else s.ratio = RATIOS[(RATIOS.indexOf(s.ratio) + 1) % 3]; save(); labels(); layout(); };
+$('quality').onclick = () => { s.quality = s.quality === 'hd' ? 'fhd' : 'hd'; save(); labels(); const [a, b] = outSize(ratioValue()); toast(`${videoMode ? 'Video' : 'Ảnh'} ${$('quality').textContent}: ${a}×${b} điểm ảnh`); };
 $('gridBtn').onclick = () => { s.grid = !s.grid; save(); labels(); };
-for (const b of $('modes').children) b.onclick = () => { s.template = b.value; save(); wanted(); labels(); layout(); };
+for (const b of $('modes').children) b.onclick = () => {
+  const was = videoMode; videoMode = b.value === 'video';
+  if (!videoMode) s.template = b.value;
+  save(); wanted(); labels(); layout();
+  if (was !== videoMode) startCamera(); // chế độ video cần thêm micro
+};
+/* Góc phải: hình đại diện, bản đồ hoặc để trống */
+function showCorner() {
+  for (const b of document.querySelectorAll('.choices button')) b.setAttribute('aria-pressed', b.value === s.corner);
+  $('cardPic').classList.toggle('has', !!s.portrait); $('cardPic').style.backgroundImage = s.portrait ? `url(${s.portrait})` : '';
+  $('cardChange').textContent = s.portrait ? 'Chọn hình khác' : 'Chọn hình';
+}
+$('cornerBtn').onclick = () => { $('cardName').value = s.person; showCorner(); $('cornerSheet').showModal(); };
+$('cornerSheet').onclick = (e) => { if (e.target === $('cornerSheet')) $('cornerSheet').close(); };
+$('cardChange').onclick = () => $('portraitFile').click();
+$('cardName').oninput = (e) => { s.person = e.target.value; save(); paint(); };
+for (const b of document.querySelectorAll('.choices button')) b.onclick = () => {
+  if (b.value === 'card' && !s.portrait) return $('portraitFile').click();
+  setCorner(b.value); save(); showCorner(); paint();
+};
 /* Bảng làm đẹp: camera trước và sau nhớ riêng */
 const bars = {};
 for (const [k, name, min] of SLIDERS) {
@@ -299,11 +431,18 @@ for (const [k, name, min] of SLIDERS) {
 }
 for (const [id, [name, v]] of Object.entries(LOOKS)) {
   const b = Object.assign(document.createElement('button'), { value: id, textContent: name });
-  b.onclick = () => { s.looks[s.facing] = { id, ...v }; save(); showLook(); };
+  b.onclick = () => { s.looks[s.facing] = { id, ...v, lips: !!lookNow().lips }; save(); showLook(); };
   $('looks').append(b);
+}
+const lipBox = Object.assign(document.createElement('input'), { type: 'checkbox', id: 'lipBox' });
+{
+  const row = document.createElement('label'), name = document.createElement('span');
+  row.className = 'row'; name.textContent = 'Tô hồng môi'; row.append(name, lipBox); $('sliders').prepend(row);
+  lipBox.onchange = () => { s.looks[s.facing] = { ...lookNow(), lips: lipBox.checked }; save(); showLook(); };
 }
 function showLook() {
   const v = lookNow();
+  lipBox.checked = !!v.lips;
   for (const [k] of SLIDERS) { bars[k].input.value = v[k]; bars[k].out.textContent = v[k]; }
   for (const b of $('looks').children) b.setAttribute('aria-pressed', b.value === v.id);
   labels(); drawFx();
@@ -333,7 +472,7 @@ form.onsubmit = (e) => { e.preventDefault(); $('settings').close(); };
 form.oninput = async (e) => {
   const el = e.target; if (!el.name) return;
   s[el.name] = el.type === 'checkbox' ? el.checked : el.value;
-  if (el.name === 'corner' && el.value === 'card' && !s.portrait) toast('Chọn ảnh chân dung để hiện thẻ tên');
+  if (el.name === 'corner' && el.value === 'card' && !s.portrait) toast('Bấm Chọn ảnh ở mục Hình đại diện');
   if (el.name === 'showCompass' && el.checked && !(await sensors.startCompass())) { el.checked = s.showCompass = false; toast('Máy chưa cho phép dùng la bàn'); }
   save(); wanted(); labels(); layout();
 };
@@ -358,7 +497,7 @@ for (const k of ['logo', 'portrait']) {
       for (let i = 3; i < px.length; i += 4) if (px[i] < 250) { clear = true; break; }
       s[k] = clear ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.9);
       if (k === 'portrait') setCorner('card');
-      save(); loadArt(k);
+      save(); loadArt(k); showCorner();
     };
     im.onerror = () => { URL.revokeObjectURL(url); toast('Không đọc được tệp ảnh này'); }; im.src = url;
   };
@@ -368,7 +507,7 @@ function setCorner(v) { s.corner = v; for (const r of form.elements.corner) r.ch
 /* ---------- Thư viện ---------- */
 let photos = [], picking = false;
 const picked = new Map(); // id -> File, nạp sẵn để iOS cho mở bảng chia sẻ ngay khi bấm
-const toFile = (m, buf) => new File([buf], m.name, { type: 'image/jpeg', lastModified: m.ts });
+const toFile = (m, buf) => new File([buf], m.name, { type: m.mime || 'image/jpeg', lastModified: m.ts });
 const visible = () => photos.filter((m) => !$('filter').value || m.project === $('filter').value.slice(1));
 async function reload() {
   photos = await store.listPhotos(); setThumb(photos[0]);
@@ -384,6 +523,7 @@ function grid() {
     if (d !== day) { day = d; const h = document.createElement('h3'); h.textContent = d; cells = document.createElement('div'); cells.className = 'cells'; out.push(h, cells); }
     const b = document.createElement('button');
     b.style.backgroundImage = `url(${m.thumb})`; b.setAttribute('aria-label', `Ảnh lúc ${p.hour}:${p.minute} ${m.note || m.project}`);
+    if (m.mime) { b.className = 'vid'; b.dataset.len = `▶ ${mmss(m.len)}`; b.setAttribute('aria-label', `Video lúc ${p.hour}:${p.minute} ${m.note || m.project}`); }
     if (picking) b.setAttribute('aria-pressed', picked.has(m.id));
     b.onclick = () => (picking ? toggle(m, b) : store.getFile(m.id).then((buf) => openViewer(m, buf)));
     cells.append(b);
@@ -396,7 +536,7 @@ async function toggle(m, b) {
   else { picked.set(m.id, null); store.getFile(m.id).then((buf) => { if (picked.has(m.id)) picked.set(m.id, toFile(m, buf)); }); }
   b.setAttribute('aria-pressed', picked.has(m.id)); selBar();
 }
-function selBar() { $('selBar').hidden = !picking || !picked.size; $('selCount').textContent = `${picked.size} ảnh`; $('select').textContent = picking ? 'Bỏ chọn' : 'Chọn'; }
+function selBar() { $('selBar').hidden = !picking || !picked.size; $('selCount').textContent = `Đã chọn ${picked.size}`; $('select').textContent = picking ? 'Bỏ chọn' : 'Chọn'; }
 function setPicking(v) { picking = v; picked.clear(); grid(); }
 $('select').onclick = () => setPicking(!picking);
 $('filter').onchange = () => setPicking(false);
@@ -407,7 +547,8 @@ $('library').onclose = () => { picking = false; picked.clear(); };
 const fresh = new Map();
 function freshChanged() {
   localStorage.setItem('fresh', JSON.stringify([...fresh.keys()]));
-  $('saveNew').hidden = !fresh.size; $('saveNew').textContent = `Lưu ${fresh.size} ảnh`;
+  $('saveNew').hidden = !fresh.size; const vids = [...fresh.values()].filter((f) => f.type.startsWith('video')).length;
+  $('saveNew').textContent = `Lưu ${fresh.size} ${!vids ? 'ảnh' : vids === fresh.size ? 'video' : 'tệp'}`;
 }
 function exported(ids) { ids.forEach((id) => fresh.delete(id)); freshChanged(); }
 $('saveNew').onclick = async () => {
@@ -434,7 +575,7 @@ async function share(files) {
   return true;
 }
 async function remove(ids) {
-  if (!(await ask(`Xóa ${ids.length} ảnh khỏi app? Không khôi phục được. Ảnh đã lưu ra ngoài vẫn còn.`, 'Xóa'))) return false;
+  if (!(await ask(`Xóa ${ids.length} mục khỏi app? Không khôi phục được. Tệp đã lưu ra ngoài vẫn còn.`, 'Xóa'))) return false;
   try { await store.removePhotos(ids); exported(ids); await reload(); return true; } catch { toast('Chưa xóa được'); return false; }
 }
 $('selShare').onclick = async () => { const ids = [...picked.keys()]; if (await share([...picked.values()])) exported(ids); };
@@ -442,17 +583,18 @@ $('selDel').onclick = async () => { if (await remove([...picked.keys()])) setPic
 
 const describe = (m) => {
   const p = parts(m.ts, m.tz);
-  return [`${p.hour}:${p.minute}:${p.second} ngày ${dateText(p, 'd/m/y')} (${m.trusted ? 'giờ mạng' : 'giờ máy, chưa đối chiếu'})`, m.address, [m.tag, m.project, m.note].filter(Boolean).join(' · '), [`Mã ${m.code}`, m.size, m.look && `Bộ lọc ${m.look}`].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+  return [`${p.hour}:${p.minute}:${p.second} ngày ${dateText(p, 'd/m/y')} (${m.trusted ? 'giờ mạng' : 'giờ máy, chưa đối chiếu'})`, m.address, [m.tag, m.project, m.note].filter(Boolean).join(' · '), [`Mã ${m.code}`, m.len && `Dài ${mmss(m.len)}`, m.size, m.look && `Bộ lọc ${m.look}`].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
 };
 let current = null;
 function openViewer(m, buf) {
   if (!buf) return toast('Không tìm thấy tệp ảnh này');
   const file = toFile(m, buf); current = { m, file, url: URL.createObjectURL(file) };
-  $('vImg').src = current.url; $('vImg').alt = m.note || m.project || 'Ảnh đã chụp'; $('vText').textContent = describe(m);
+  $('vImg').hidden = !!m.mime; $('vVid').hidden = !m.mime;
+  $(m.mime ? 'vVid' : 'vImg').src = current.url; $('vImg').alt = m.note || m.project || 'Ảnh đã chụp'; $('vText').textContent = describe(m);
   $('vMap').hidden = m.lat == null; $('vMap').href = `https://maps.apple.com/?q=${m.lat},${m.lon}`;
   $('viewer').showModal();
 }
-$('viewer').onclose = () => { URL.revokeObjectURL(current?.url); $('vImg').removeAttribute('src'); current = null; };
+$('viewer').onclose = () => { URL.revokeObjectURL(current?.url); $('vImg').removeAttribute('src'); $('vVid').removeAttribute('src'); $('vVid').load(); current = null; };
 $('vShare').onclick = async () => { const { m, file } = current; if (await share([file])) exported([m.id]); };
 $('vDel').onclick = async () => { if (await remove([current.m.id])) $('viewer').close(); };
 
@@ -478,7 +620,7 @@ startCamera(); sensors.syncTime(); sensors.startGps();
 if (s.showCompass) addEventListener('click', () => sensors.startCompass(), { once: true });
 store.listPhotos().then((l) => { setThumb(l[0]); return loadFresh(); }).catch(() => toast('Không mở được bộ nhớ ảnh. Hãy tắt chế độ duyệt web riêng tư'));
 navigator.storage?.persist?.();
-if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!busy && !document.querySelector('dialog[open]')) location.reload(); }, { once: true });
+if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!busy && !rec && !document.querySelector('dialog[open]')) location.reload(); }, { once: true });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
 const ios = /iPhone|iPad/.test(navigator.userAgent), installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 $('install').hidden = !ios || installed || !!sessionStorage.getItem('noInstall');

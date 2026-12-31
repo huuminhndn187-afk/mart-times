@@ -82,7 +82,8 @@ export function drawWatermark(ctx, W, H, d, s) {
   else if (side) drawMap(ctx, W - m - side, top ? m : H - m - side, side, d);
   if (logo) ctx.drawImage(d.logo, W - m - logo.w, top === (open && !side) ? m : H - m - logo.h, logo.w, logo.h);
   ctx.restore();
-  return { x: m, y, w: Math.min(maxW, block.w || maxW), h: block.h };
+  const cs = side || u * 20, ch = card ? cs * 1.15 : cs, cm = card ? 0 : m;
+  return { x: m, y, w: Math.min(maxW, block.w || maxW), h: block.h, corner: open && { x: W - cm - cs, y: top ? cm : H - cm - ch, w: cs, h: ch, empty: !side && !logo } };
 }
 
 // Thẻ người chụp: ảnh chân dung sát góc, dải tên màu xanh bên dưới
