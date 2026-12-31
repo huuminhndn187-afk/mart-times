@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 /* ---------- Cài đặt ---------- */
 const DEFAULTS = {
   template: 'basic', tag: 'in', project: '', note: '', person: '', company: '', logo: '',
-  showAddress: true, showGps: false, corner: 'map', portrait: '', mirror: true, seconds: false, showWeather: false, showAlt: false, showCompass: false,
+  showAddress: true, showGps: false, corner: 'map', portrait: '', portraitRaw: '', cut: true, isCut: false, cardSize: 100, cardX: 0, cardY: 0, mirror: true, seconds: false, showWeather: false, showAlt: false, showCompass: false,
   dateFmt: 'long', tz: 'vn', size: 'm', position: 'bottom', color: '#ffffff', quality: 'fhd', ratio: '3:4', facing: 'environment', projects: [], grid: false, full: false, v: 2,
   looks: { environment: { id: 'clear', ...LOOKS.clear[1] }, user: { id: 'white', ...LOOKS.white[1] } },
 };
@@ -77,7 +77,7 @@ function snapshot() {
     if (age > 90) { const q = parts(t.ms - age * 1000, s.tz); gps += `, vị trí lúc ${q.hour}:${q.minute}`; }
   }
   return {
-    ms: t.ms, trusted: t.trusted, p, pos, gps, ...art, map: live.map,
+    ms: t.ms, trusted: t.trusted, p, pos, gps, ...art, cut: s.isCut, map: live.map,
     time: `${p.hour}:${p.minute}${s.seconds ? ':' + p.second : ''}`,
     date: dateText(p, s.dateFmt),
     weekday: new Intl.DateTimeFormat('vi-VN', { timeZone: zone(s.tz), weekday: 'long' }).format(t.ms) + (p.offset === '+07:00' ? '' : ` GMT${p.offset}`),
@@ -167,7 +167,7 @@ function paint() {
   b.x += a.x / k; b.y += a.y / k;
   $('cornerBtn').hidden = !c;
   if (c) {
-    $('cornerBtn').classList.toggle('empty', c.empty);
+    $('cornerBtn').classList.toggle('empty', !!c.empty); $('cornerBtn').classList.toggle('card', !!c.card);
     Object.assign($('cornerBtn').style, { left: `${c.x * k + a.x}px`, top: `${c.y * k + a.y}px`, width: `${c.w * k}px`, height: `${c.h * k}px` });
   }
   Object.assign($('stamp').style, { left: `${b.x * k - pad}px`, top: `${b.y * k - pad}px`, width: `${b.w * k + 2 * pad}px`, height: `${b.h * k + 2 * pad}px` });
@@ -412,9 +412,58 @@ for (const b of $('modes').children) b.onclick = () => {
 function showCorner() {
   for (const b of document.querySelectorAll('.choices button')) b.setAttribute('aria-pressed', b.value === s.corner);
   $('cardPic').classList.toggle('has', !!s.portrait); $('cardPic').style.backgroundImage = s.portrait ? `url(${s.portrait})` : '';
+  $('cardCut').checked = s.cut; $('cardCut').disabled = !s.portrait; $('cardSize').value = s.cardSize; $('cardSizeOut').textContent = `${s.cardSize}%`;
   $('cardChange').textContent = s.portrait ? 'Chọn hình khác' : 'Chọn hình';
 }
-$('cornerBtn').onclick = () => { $('cardName').value = s.person; showCorner(); $('cornerSheet').showModal(); };
+/* Tách nền: giữ ảnh gốc để bật tắt được */
+let cutting = null;
+function makeCut() {
+  return (cutting ||= (async () => {
+    const raw = s.portraitRaw || s.portrait;
+    if (!raw) return;
+    toast('Đang tách nền, lần đầu cần tải thêm khoảng 10 MB');
+    try {
+      const im = new Image(); im.src = raw; await im.decode();
+      const { cutPerson } = await import('./cutout.js'), out = await cutPerson(im);
+      if ((s.portraitRaw || s.portrait) !== raw || !s.cut) return;
+      s.portraitRaw = raw; s.portrait = out.toDataURL('image/png'); s.isCut = true;
+      save(); loadArt('portrait'); showCorner(); toast('Đã tách nền xong');
+    } catch (e) {
+      console.warn(e);
+      toast(e.message === 'no person' ? 'Không thấy người trong hình. Hãy chọn ảnh chân dung rõ mặt' : 'Chưa tách nền được. Kiểm tra mạng rồi bật lại Tách nền');
+      s.cut = false; save(); showCorner();
+    }
+  })().finally(() => { cutting = null; }));
+}
+$('cardCut').onchange = (e) => {
+  s.cut = e.target.checked;
+  if (s.cut) { if (!s.isCut) makeCut(); } else if (s.isCut && s.portraitRaw) { s.portrait = s.portraitRaw; s.isCut = false; loadArt('portrait'); }
+  save(); showCorner();
+};
+$('cardSize').oninput = (e) => { s.cardSize = +e.target.value; $('cardSizeOut').textContent = `${s.cardSize}%`; save(); paint(); };
+$('cardHome').onclick = () => { s.cardX = s.cardY = 0; save(); paint(); };
+// Kéo hình đại diện trên khung ngắm; chạm nhẹ thì mở bảng chọn
+let drag = null, dragged = false;
+$('cornerBtn').onpointerdown = (e) => {
+  dragged = false; if (!$('cornerBtn').classList.contains('card')) return;
+  const a = clearArea(), r = $('cornerBtn').getBoundingClientRect(), st = $('stage').getBoundingClientRect(), side = Math.min(a.w, a.h);
+  // Lấy chỗ đang thấy làm gốc, để kéo ngược lại không bị trễ khi đã chạm mép
+  const x = (a.x + a.w - (r.right - st.left)) / side, homeY = s.position === 'top' ? a.y : a.y + a.h - r.height;
+  drag = { px: e.clientX, py: e.clientY, x, y: (homeY - (r.top - st.top)) / side, side, maxX: (a.w - r.width) / side, span: (a.h - r.height) / side };
+  $('cornerBtn').setPointerCapture(e.pointerId);
+};
+$('cornerBtn').onpointermove = (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.px, dy = e.clientY - drag.py;
+  if (!dragged && Math.hypot(dx, dy) < 8) return;
+  dragged = true; $('cornerBtn').classList.add('moving');
+  const lim = (v, a, b) => Math.max(a, Math.min(b, v)), top = s.position === 'top';
+  s.cardX = lim(drag.x - dx / drag.side, 0, drag.maxX); s.cardY = lim(drag.y - dy / drag.side, top ? -drag.span : 0, top ? 0 : drag.span);
+  if (s.cardX < 0.03) s.cardX = 0; if (Math.abs(s.cardY) < 0.03) s.cardY = 0; // hút về mép
+  paint();
+};
+$('cornerBtn').onpointerup = $('cornerBtn').onpointercancel = () => { if (drag && dragged) save(); drag = null; $('cornerBtn').classList.remove('moving'); };
+$('cornerBtn').onclick = () => { if (dragged) { dragged = false; return; } $('cardName').value = s.person; showCorner(); $('cornerSheet').showModal(); };
 $('cornerSheet').onclick = (e) => { if (e.target === $('cornerSheet')) $('cornerSheet').close(); };
 $('cardChange').onclick = () => $('portraitFile').click();
 $('cardName').oninput = (e) => { s.person = e.target.value; save(); paint(); };
@@ -484,19 +533,19 @@ $('settings').onclose = () => {
 const wanted = () => sensors.setWanted({ address: s.showAddress, weather: s.showWeather, map: s.template === 'map' || (s.corner === 'map' && s.template !== 'site') });
 for (const k of ['logo', 'portrait']) {
   $(`${k}Pick`).onclick = () => $(`${k}File`).click();
-  $(`${k}Del`).onclick = () => { s[k] = ''; if (k === 'portrait' && s.corner === 'card') setCorner('map'); save(); loadArt(k); };
+  $(`${k}Del`).onclick = () => { s[k] = ''; if (k === 'portrait') { s.portraitRaw = ''; s.isCut = false; if (s.corner === 'card') setCorner('map'); } save(); loadArt(k); };
   $(`${k}File`).onchange = (e) => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     const url = URL.createObjectURL(f), im = new Image();
     im.onload = () => {
-      const r = Math.min(1, 480 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      const r = Math.min(1, (k === 'portrait' ? 720 : 480) / Math.max(im.width, im.height)), c = document.createElement('canvas');
       c.width = im.width * r; c.height = im.height * r;
       const g = c.getContext('2d'); g.drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
       // Ảnh nền trong suốt giữ PNG, còn lại dùng JPEG cho nhẹ
       const px = g.getImageData(0, 0, c.width, c.height).data; let clear = false;
       for (let i = 3; i < px.length; i += 4) if (px[i] < 250) { clear = true; break; }
       s[k] = clear ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.9);
-      if (k === 'portrait') setCorner('card');
+      if (k === 'portrait') { s.portraitRaw = s[k]; s.isCut = clear; setCorner('card'); if (s.cut && !clear) makeCut(); }
       save(); loadArt(k); showCorner();
     };
     im.onerror = () => { URL.revokeObjectURL(url); toast('Không đọc được tệp ảnh này'); }; im.src = url;
@@ -614,6 +663,7 @@ $('checkFile').onchange = async (e) => {
 };
 
 /* ---------- Khởi động ---------- */
+if (s.corner === 'card' && s.portrait && s.cut && !s.isCut) setTimeout(makeCut, 2500); // hình chọn từ bản cũ
 labels(); loadArt('logo'); loadArt('portrait'); wanted(); layout(); chips();
 fxLoop();
 startCamera(); sensors.syncTime(); sensors.startGps();

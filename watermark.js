@@ -64,13 +64,17 @@ function plain(d, s) {
 export function drawWatermark(ctx, W, H, d, s) {
   const base = Math.min(W, H) / 100, u = base * ({ s: 0.82, m: 1, l: 1.22 }[s.size] || 1), m = base * 3;
   const open = s.template === 'basic' || s.template === 'tag', top = s.position === 'top';
-  const card = open && s.corner === 'card' && d.portrait, side = card || (open && s.corner === 'map' && d.map) ? u * 26 : 0;
+  const card = open && s.corner === 'card' && d.portrait, side = card || (open && s.corner === 'map' && d.map) ? u * 26 * (card ? (s.cardSize || 100) / 100 : 1) : 0;
   let logo = null;
   if (d.logo) {
     const k = Math.min((u * 26) / d.logo.width, (u * (side || !open ? 13 : 24)) / d.logo.height);
     logo = { w: d.logo.width * k, h: d.logo.height * k };
   }
-  const taken = side || (open && logo ? logo.w : 0);
+  // Hình đại diện: neo theo góc phải, cộng khoảng người dùng đã kéo
+  const ch0 = side * 1.18, cx = card ? Math.max(0, Math.min(W - side, W - side - (s.cardX || 0) * base * 100)) : 0;
+  const cy = card ? Math.max(0, Math.min(H - ch0, (top ? 0 : H - ch0) - (s.cardY || 0) * base * 100)) : 0;
+  const beside = !card || (cx > W * 0.45 && (top ? cy < H * 0.2 : cy + ch0 > H - u * 24));
+  const taken = (side && (beside ? (card ? W - m - cx : side) : 0)) || (!side && open && logo ? logo.w : 0);
   const maxW = Math.min(W - 2 * m - (taken ? taken + 3 * u : 0), u * 92);
   ctx.save();
   ctx.textBaseline = 'top'; ctx.textAlign = 'left';
@@ -78,23 +82,29 @@ export function drawWatermark(ctx, W, H, d, s) {
   const y = top ? m : H - m - block.h;
   block.draw(m, y);
   shadow(ctx, u, false);
-  if (card) drawCard(ctx, W - side, top ? 0 : H - side * 1.15, side, side * 1.15, u, d, s);
+  if (card) drawCard(ctx, cx, cy, side, ch0, side / 26, d, s);
   else if (side) drawMap(ctx, W - m - side, top ? m : H - m - side, side, d);
   if (logo) ctx.drawImage(d.logo, W - m - logo.w, top === (open && !side) ? m : H - m - logo.h, logo.w, logo.h);
   ctx.restore();
-  const cs = side || u * 20, ch = card ? cs * 1.15 : cs, cm = card ? 0 : m;
-  return { x: m, y, w: Math.min(maxW, block.w || maxW), h: block.h, corner: open && { x: W - cm - cs, y: top ? cm : H - cm - ch, w: cs, h: ch, empty: !side && !logo } };
+  const cs = side || u * 20, ch = cs;
+  return { x: m, y, w: Math.min(maxW, block.w || maxW), h: block.h, corner: open && (card ? { x: cx, y: cy, w: side, h: ch0, card: true } : { x: W - m - cs, y: top ? m : H - m - ch, w: cs, h: ch, empty: !side && !logo }) };
 }
 
-// Thẻ người chụp: ảnh chân dung sát góc, dải tên màu xanh bên dưới
+// Hình đại diện: đã tách nền thì đứng thẳng lên ảnh, chưa tách thì cắt đầy khung
 function drawCard(ctx, x, y, w, h, u, d, s) {
-  const im = d.portrait, k = Math.max(w / im.width, h / im.height), sw = w / k, sh = h / k;
+  const im = d.portrait;
   ctx.save();
-  ctx.beginPath(); ctx.roundRect(x, y, w, h, [1.6 * u, 0, 0, 0]); ctx.clip();
-  ctx.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, x, y, w, h);
+  if (d.cut) {
+    const k = Math.min(w / im.width, h / im.height), iw = im.width * k, ih = im.height * k;
+    ctx.drawImage(im, x + (w - iw) / 2, y + h - ih, iw, ih);
+  } else {
+    const k = Math.max(w / im.width, h / im.height), sw = w / k, sh = h / k;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, 1.6 * u); ctx.clip();
+    ctx.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, x, y, w, h);
+  }
   if (s.person) {
     const b = 4.6 * u, g = ctx.createLinearGradient(x, 0, x + w, 0);
-    g.addColorStop(0, 'rgba(23,60,140,.55)'); g.addColorStop(0.35, '#1b4fae'); g.addColorStop(1, '#2f6fd6');
+    g.addColorStop(0, 'rgba(23,60,140,.15)'); g.addColorStop(0.3, 'rgba(27,79,174,.92)'); g.addColorStop(1, '#2f6fd6');
     ctx.fillStyle = g; ctx.fillRect(x, y + h - b, w, b);
     ctx.font = font(3.3 * u, 600);
     const tw = ctx.measureText(s.person).width, sx = Math.min(NARROW, (w - 2 * u) / tw);
