@@ -59,57 +59,92 @@ function plain(d, s) {
   return out;
 }
 
+// Trả về khung của khối chữ để màn hình chụp vẽ viền đứt quanh dấu
 export function drawWatermark(ctx, W, H, d, s) {
-  const u = (Math.min(W, H) / 100) * ({ s: 0.82, m: 1, l: 1.22 }[s.size] || 1);
-  const m = (Math.min(W, H) / 100) * 4;
-  const maxW = Math.min(W - 2 * m, u * 92);
+  const base = Math.min(W, H) / 100, u = base * ({ s: 0.82, m: 1, l: 1.22 }[s.size] || 1), m = base * 3;
+  const open = s.template === 'basic' || s.template === 'tag', top = s.position === 'top';
+  const side = open && s.showMap && d.map ? u * 26 : 0;
+  let logo = null;
+  if (d.logo) {
+    const k = Math.min((u * 26) / d.logo.width, (u * (side || !open ? 13 : 24)) / d.logo.height);
+    logo = { w: d.logo.width * k, h: d.logo.height * k };
+  }
+  const taken = side || (open && logo ? logo.w : 0);
+  const maxW = Math.min(W - 2 * m - (taken ? taken + 3 * u : 0), u * 92);
   ctx.save();
   ctx.textBaseline = 'top'; ctx.textAlign = 'left';
   const block = { basic, site, tag, map }[s.template](ctx, u, maxW, d, s);
-  block.draw(m, s.position === 'top' ? m : H - m - block.h);
-  if (d.logo) {
-    const k = Math.min((u * 26) / d.logo.width, (u * 13) / d.logo.height);
-    const w = d.logo.width * k, h = d.logo.height * k;
-    shadow(ctx, u, false);
-    ctx.drawImage(d.logo, W - m - w, s.position === 'top' ? H - m - h : m, w, h);
+  const y = top ? m : H - m - block.h;
+  block.draw(m, y);
+  shadow(ctx, u, false);
+  if (side) drawMap(ctx, W - m - side, top ? m : H - m - side, side, d);
+  if (logo) ctx.drawImage(d.logo, W - m - logo.w, top === (open && !side) ? m : H - m - logo.h, logo.w, logo.h);
+  ctx.restore();
+  return { x: m, y, w: Math.min(maxW, block.w || maxW), h: block.h };
+}
+
+// Bản đồ vuông viền trắng, ghim xanh, vệt màu chỉ hướng máy
+function drawMap(ctx, x, y, side, d) {
+  const b = side * 0.018, r = side * 0.05, cx = x + side / 2, cy = y + side / 2, p = side * 0.075;
+  box(ctx, x, y, side, side, r, '#fff');
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(x + b, y + b, side - 2 * b, side - 2 * b, r * 0.7); ctx.clip();
+  ctx.drawImage(d.map, x, y, side, side);
+  if (d.heading != null) {
+    const a = ((d.heading - 90) * Math.PI) / 180, R = side * 0.3, g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    g.addColorStop(0, 'rgba(0,170,130,.75)'); g.addColorStop(1, 'rgba(0,170,130,.08)');
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, a - 0.5, a + 0.5); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
   }
+  ctx.beginPath(); ctx.arc(cx, cy - p * 1.7, p, Math.PI * 0.85, Math.PI * 0.15); ctx.lineTo(cx, cy); ctx.closePath();
+  ctx.fillStyle = '#1378e8'; ctx.fill(); ctx.lineWidth = side * 0.012; ctx.strokeStyle = '#fff'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy - p * 1.7, p * 0.45, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
   ctx.restore();
 }
 
 // Khối chữ: danh sách dòng {t, px, w, c}
-function textBlock(ctx, items, maxW) {
-  const lines = []; let h = 0;
+// sx < 1: bóp ngang để có kiểu chữ hẹp mà vẫn đủ dấu tiếng Việt
+function textBlock(ctx, items, maxW, sx = 1) {
+  const lines = []; let h = 0, w = 0;
   for (const it of items) {
     ctx.font = font(it.px, it.w);
-    for (const t of wrap(ctx, it.t, maxW, it.max)) { lines.push({ ...it, t, y: h }); h += it.px * 1.3; }
+    for (const t of wrap(ctx, it.t, maxW / sx, it.max)) { lines.push({ ...it, t, y: h }); w = Math.max(w, ctx.measureText(t).width * sx); h += it.px * 1.3; }
     h += it.gap || 0;
   }
-  return { h, draw(x, y) { for (const l of lines) { ctx.font = font(l.px, l.w); ctx.fillStyle = l.c; ctx.fillText(l.t, x, y + l.y); } } };
+  return { h, w, draw(x, y) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(sx, 1);
+    for (const l of lines) { ctx.font = font(l.px, l.w); ctx.fillStyle = l.c; ctx.fillText(l.t, 0, l.y); }
+    ctx.restore();
+  } };
 }
-const proof = (d, u, c) => ({ t: d.proof, px: u * 2.4, w: 500, c });
+const NARROW = 0.86;
+// Chỉ in khi giờ chưa được đối chiếu, để người xem không hiểu nhầm
+const proof = (d, u, c) => (d.proof ? [{ t: d.proof, px: u * 2.6, w: 500, c }] : []);
 
-function timeHead(ctx, u, d, color, big = 12) {
-  ctx.font = font(big * u, 700);
-  const tw = ctx.measureText(d.time).width;
+function timeHead(ctx, u, d, color) {
+  const h = 8.8 * u, fam = (px) => `600 ${px}px "DIN Condensed", Bahnschrift, ${FONT}`;
+  ctx.font = fam(100); ctx.textBaseline = 'alphabetic';
+  const px = (100 * h) / (ctx.measureText('0').actualBoundingBoxAscent || 71);
+  ctx.font = fam(px);
+  const w = ctx.measureText(d.time).width, sx = Math.max(0.58, Math.min(1, (2.3 * h * d.time.length) / 5 / w)), tw = w * sx;
+  ctx.textBaseline = 'top';
+  const right = textBlock(ctx, [{ t: d.date, px: 3.4 * u, w: 500, c: color }, { t: d.weekday, px: 3.4 * u, w: 500, c: color }], 60 * u, NARROW);
   return {
-    h: big * u * 1.08,
+    h, w: tw + 5 * u + right.w,
     draw(x, y) {
-      ctx.fillStyle = color; ctx.font = font(big * u, 700); ctx.fillText(d.time, x, y);
-      const bx = x + tw + 2.2 * u;
-      ctx.fillStyle = '#ffb000'; ctx.fillRect(bx, y + 0.8 * u, 0.7 * u, big * u * 0.82);
-      ctx.fillStyle = color; ctx.font = font(3.9 * u, 600);
-      ctx.fillText(d.date, bx + 2.6 * u, y + 1.1 * u);
-      ctx.fillText(d.weekday, bx + 2.6 * u, y + 6 * u);
+      ctx.save(); ctx.translate(x, y + h); ctx.scale(sx, 1); ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = color; ctx.font = fam(px); ctx.fillText(d.time, 0, 0); ctx.restore();
+      ctx.fillStyle = '#ffb81c'; ctx.fillRect(x + tw + 2.3 * u, y, 0.5 * u, h);
+      right.draw(x + tw + 5 * u, y); 
     },
   };
 }
 
 function basic(ctx, u, maxW, d, s) {
-  const head = timeHead(ctx, u, d, s.color, s.seconds ? 10 : 12);
+  const head = timeHead(ctx, u, d, s.color), gap = 2.2 * u;
   const body = textBlock(ctx, [
     ...(s.company ? [{ t: s.company, px: 3.6 * u, w: 700, c: s.color, max: 2 }] : []),
-    ...plain(d, s).map((t) => ({ t, px: 3.6 * u, w: 500, c: s.color, max: 3 })), proof(d, u, s.color)], maxW);
-  return { h: head.h + 1.4 * u + body.h, draw(x, y) { shadow(ctx, u); head.draw(x, y); body.draw(x, y + head.h + 1.4 * u); } };
+    ...plain(d, s).map((t) => ({ t, px: 3.6 * u, w: 500, c: s.color, max: 3 })), ...proof(d, u, s.color)], maxW, NARROW);
+  return { h: head.h + gap + body.h, w: Math.max(head.w, body.w), draw(x, y) { shadow(ctx, u); head.draw(x, y); body.draw(x, y + head.h + gap); } };
 }
 
 function tag(ctx, u, maxW, d, s) {
@@ -118,7 +153,7 @@ function tag(ctx, u, maxW, d, s) {
   ctx.font = font(4.4 * u, 800);
   const w = ctx.measureText(name).width + 5 * u, h = 7.6 * u;
   return {
-    h: h + 1.8 * u + inner.h,
+    h: h + 1.8 * u + inner.h, w: Math.max(w, inner.w),
     draw(x, y) {
       shadow(ctx, u, false); box(ctx, x, y, w, h, 1.2 * u, color);
       ctx.fillStyle = '#fff'; ctx.font = font(4.4 * u, 800); ctx.fillText(name, x + 2.5 * u, y + 1.7 * u);
@@ -132,10 +167,10 @@ function site(ctx, u, maxW, d, s) {
   const title = textBlock(ctx, [{ t: s.company || 'ẢNH CÔNG TRƯỜNG', px: 4 * u, w: 800, c: '#1b1400', max: 2 }], w - 2 * p);
   const hh = title.h + 2.4 * u;
   const list = [['Thời gian', `${d.time}  ${d.date}`], ...rows(d, s)].map(([k, v]) => ({ k, b: textBlock(ctx, [{ t: v, px, w: 600, c: s.color, max: 4 }], w - 2 * p - col) }));
-  const foot = textBlock(ctx, [proof(d, u, 'rgba(255,255,255,.8)')], w - 2 * p);
+  const foot = textBlock(ctx, proof(d, u, 'rgba(255,255,255,.8)'), w - 2 * p);
   const h = hh + p + list.reduce((a, r) => a + r.b.h + 0.9 * u, 0) + 0.6 * u + foot.h + p * 0.6;
   return {
-    h,
+    h, w,
     draw(x, y) {
       shadow(ctx, u, false);
       ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, h, 1.6 * u); ctx.clip();
@@ -157,7 +192,7 @@ function map(ctx, u, maxW, d, s) {
   const body = textBlock(ctx, [
     { t: `${d.time}  ${d.date}`, px: 4.3 * u, w: 700, c: s.color, gap: 0.6 * u, max: 2 },
     ...(s.company ? [{ t: s.company, px: 3.2 * u, w: 700, c: s.color, max: 2 }] : []),
-    ...plain(d, s).map((t) => ({ t, px: 3.2 * u, w: 500, c: s.color, max: 3 })), proof(d, u, 'rgba(255,255,255,.8)')], tw);
+    ...plain(d, s).map((t) => ({ t, px: 3.2 * u, w: 500, c: s.color, max: 3 })), ...proof(d, u, 'rgba(255,255,255,.8)')], tw);
   const h = Math.max(side, body.h) + 2 * p;
   return {
     h,
@@ -165,7 +200,7 @@ function map(ctx, u, maxW, d, s) {
       shadow(ctx, u, false);
       box(ctx, x, y, maxW, h, 1.6 * u, 'rgba(14,20,28,.68)');
       const mx = x + p, my = y + p;
-      if (d.map) ctx.drawImage(d.map, mx, my, side, side);
+      if (d.map) drawMap(ctx, mx, my, side, d);
       else {
         box(ctx, mx, my, side, side, u, 'rgba(255,255,255,.12)');
         ctx.fillStyle = '#fff'; ctx.font = font(3 * u); ctx.fillText('Chưa có bản đồ', mx + 2.5 * u, my + side / 2 - 1.5 * u);

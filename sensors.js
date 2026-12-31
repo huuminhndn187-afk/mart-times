@@ -52,15 +52,19 @@ addEventListener('online', () => { syncTime(); refresh(); });
 
 /* ---- Địa chỉ (OpenStreetMap Nominatim), nhớ lại để dùng khi mất mạng ---- */
 let places = [];
-try { places = JSON.parse(localStorage.getItem('places')) || []; } catch { /* dữ liệu hỏng: bắt đầu lại */ }
+try { places = JSON.parse(localStorage.getItem('places3')) || []; } catch { /* dữ liệu hỏng: bắt đầu lại */ }
 let addrAt = -1e9, addrBusy = false;
 function nearest(max) {
   return places.map((p) => [distance(p, live.pos), p]).filter(([m]) => m < max).sort((a, b) => a[0] - b[0])[0]?.[1];
 }
-export function formatAddress(a, fallback) {
-  const road = [a.house_number, a.road].filter(Boolean).join(' ');
-  const parts = [road, a.hamlet || a.neighbourhood, a.village || a.quarter || a.suburb, a.city_district || a.county, a.town, a.city, a.state].filter(Boolean);
-  return [...new Set(parts)].join(', ') || fallback || '';
+const short = (x) => x && x.replace(/^Phường /, 'P. ').replace(/^Đường /, '');
+export function formatAddress(j) {
+  const a = j.address || {};
+  const areas = [a.suburb, a.quarter, a.village, a.city_district, a.town, a.municipality, a.neighbourhood, a.hamlet].filter(Boolean);
+  const ward = areas.find((x) => /^(Phường|Xã|Thị trấn|Đặc khu) /.test(x)) || areas[0];
+  const building = j.category === 'building' || a.building ? j.name || a.building : '';
+  const parts = [building, [a.house_number, short(a.road)].filter(Boolean).join(' '), short(ward), a.county, a.city, a.state].filter(Boolean);
+  return [...new Set(parts)].join(', ') || j.display_name || '';
 }
 async function updateAddress() {
   const near = nearest(30);
@@ -71,10 +75,10 @@ async function updateAddress() {
   const at = { lat: live.pos.lat, lon: live.pos.lon };
   try {
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=vi&lat=${at.lat}&lon=${at.lon}`, { signal: AbortSignal.timeout(10000) });
-    const j = await r.json(), text = formatAddress(j.address || {}, j.display_name);
+    const j = await r.json(), text = formatAddress(j);
     if (text) {
       places = [{ ...at, text }, ...places].slice(0, 200);
-      localStorage.setItem('places', JSON.stringify(places));
+      localStorage.setItem('places3', JSON.stringify(places));
       if (distance(at, live.pos) < 120) live.address = text;
     }
   } catch { /* sẽ thử lại ở lần GPS kế tiếp */ } finally { addrBusy = false; changed(); }
@@ -105,7 +109,7 @@ async function updateMap() {
   if (mapPos && distance(mapPos, live.pos) > 200) { live.map = null; mapPos = null; }
   if (mapBusy || !navigator.onLine || performance.now() - mapTry < 8000) return;
   mapBusy = true; mapTry = performance.now();
-  const pos = live.pos, z = 16, n = 2 ** z, S = 384, sin = Math.sin(pos.lat * Math.PI / 180);
+  const pos = live.pos, z = 17, n = 2 ** z, S = 384, sin = Math.sin(pos.lat * Math.PI / 180);
   const px = (pos.lon + 180) / 360 * n * 256, py = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * n * 256;
   const left = px - S / 2, top = py - S / 2, cv = Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d'), jobs = [];
   for (let x = Math.floor(left / 256); x * 256 < left + S; x++) for (let y = Math.floor(top / 256); y * 256 < top + S; y++) {
@@ -117,9 +121,8 @@ async function updateMap() {
   }
   try {
     await Promise.all(jobs);
-    g.beginPath(); g.arc(S / 2, S / 2, 13, 0, 7); g.fillStyle = '#e5333d'; g.fill(); g.lineWidth = 5; g.strokeStyle = '#fff'; g.stroke();
-    g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(S - 212, S - 26, 212, 26);
-    g.fillStyle = '#222'; g.font = '20px sans-serif'; g.fillText('© OpenStreetMap', S - 200, S - 7, 194);
+    g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(S - 196, S - 32, 196, 32);
+    g.fillStyle = '#222'; g.font = '20px sans-serif'; g.fillText('© OpenStreetMap', S - 188, S - 12, 172);
     live.map = cv; mapPos = pos;
   } catch { /* thử lại sau */ } finally { mapBusy = false; changed(); }
 }
